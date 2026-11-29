@@ -511,6 +511,14 @@ body:not(.signed-in) .cover-btn{display:none}
 .sync[data-state=saving] .sync-dot{background:#d4a72c}
 .sync[data-state=off] .sync-dot{background:#8c959f}
 .sync[data-state=loading] .sync-dot{background:#c3c9d1}
+.nb-del{margin:0 4px;padding:7px 10px;border-radius:6px;font-size:14px;color:var(--muted);text-align:left}
+.nb-del:hover:not(:disabled){background:var(--delbg);color:var(--red)}
+.nb-del:disabled{opacity:.55;cursor:progress}
+.nb-confirm{margin:6px 4px 0;padding:10px 12px;border:1px solid #ffcecb;border-radius:8px;background:#fff8f7}
+.nb-confirm-text{font-size:13px;line-height:1.6}
+.nb-confirm-actions{display:flex;justify-content:flex-end;gap:6px;margin-top:8px}
+.nb-confirm .btn.danger{background:var(--red);border-color:var(--red);color:#fff}
+.nb-confirm .btn.danger:hover:not(:disabled){background:#a40e26;border-color:#a40e26}
 
 </style>
 </head>
@@ -539,6 +547,14 @@ body:not(.signed-in) .cover-btn{display:none}
           <div class="nb-list" id="nbList"></div>
           <label class="nb-rename" id="nbRename"><span class="nb-rename-label">이 공책 이름</span><input id="nbInput" autocomplete="off"></label>
           <button type="button" class="nb-new" id="nbNew">새 공책 시작하기</button>
+          <button type="button" class="nb-del" id="nbDel" hidden>이 공책 지우기</button>
+          <div class="nb-confirm" id="nbConfirm" role="alertdialog" aria-labelledby="nbConfirmText" hidden>
+            <p class="nb-confirm-text" id="nbConfirmText"></p>
+            <div class="nb-confirm-actions">
+              <button type="button" class="btn small ghost" id="nbDelCancel">취소</button>
+              <button type="button" class="btn small danger" id="nbDelOk">옮기고 지우기</button>
+            </div>
+          </div>
           <p class="nb-note">공책에 내용이 많이 쌓이면 새 공책을 시작하세요. 지난 공책은 여기서 언제든 다시 열 수 있어요.</p>
         </div>
       </div>
@@ -1043,7 +1059,7 @@ function nbCounts(list) {
   const parts = NB_COUNTS.map(([k, label]) => [label, list.reduce((s, n) => s + (n[k] || 0), 0)]).filter(([, c]) => c > 0);
   return parts.length ? parts.map(([label, c]) => label + ' ' + c + '개').join(', ') : '비어 있어요';
 }
-const nbIsEmpty = (nb) => !NB_COUNTS.some(([k]) => nb[k] || 0) && !state.items.some((i) => i.nb === nb.id) && !phr.some((p) => p.nb === nb.id);
+const nbIsEmpty = (nb) => !NB_COUNTS.some(([k]) => nb[k] || 0) && !state.items.some((i) => i.nb === nb.id) && !state.diary.some((x) => x.nb === nb.id) && !phr.some((p) => p.nb === nb.id);
 function renderNb() {
   validSel();
   if (!state.notebooks.length) { $('#nbName').textContent = '…'; $('#nbList').innerHTML = ''; return; }
@@ -1056,6 +1072,7 @@ function renderNb() {
       '<span class="nb-item-name">모든 공책 함께 보기</span><span class="nb-item-n">' + nbCounts(nbs) + '</span></button>';
   }
   $('#nbList').innerHTML = html;
+  if (!nbDelId) $('#nbDel').hidden = ui.sel === 'all' || state.notebooks.length < 2;
   const rn = $('#nbRename'), input = $('#nbInput');
   if (ui.sel === 'all') rn.hidden = true;
   else {
@@ -1067,6 +1084,7 @@ function renderNb() {
 }
 function setNbPop(open) {
   nbPop.hidden = !open; nbBtn.setAttribute('aria-expanded', String(open));
+  resetNbDel();
   if (open) { setMenu(false); renderNb(); }
 }
 nbBtn.addEventListener('click', (e) => { e.stopPropagation(); setNbPop(nbPop.hidden); });
@@ -1105,6 +1123,68 @@ $('#nbNew').addEventListener('click', () => {
     state.notebooks = state.notebooks.filter((n) => n.id !== nb.id);
     selectNb(prevSel && prevSel !== nb.id ? prevSel : latestNb().id);
   });
+});
+
+let nbDelId = null;
+const nbNeighbor = (nb) => { const list = sortedNbs(), i = list.findIndex((n) => n.id === nb.id); return list[i - 1] || list[i + 1] || null; };
+function resetNbDel() {
+  nbDelId = null;
+  $('#nbConfirm').hidden = true;
+  $('#nbDel').disabled = false;
+  $('#nbDel').hidden = ui.sel === 'all' || state.notebooks.length < 2;
+}
+async function nbContents(id) {
+  const q = (c) => F.getDocsFromServer(F.query(c, F.where('nb', '==', id)));
+  const [a, b, c] = await Promise.all([q(cItems()), q(cDiary()), q(cPhr())]);
+  const potter = c.docs.filter((d) => (d.data() || {}).deck === 'potter').length;
+  return { docs: a.docs.concat(b.docs, c.docs), n: { words: a.size, daily: c.size - potter, potter, diaries: b.size } };
+}
+function deleteNotebook(nb, to, c) {
+  const id = nb.id, before = { id, name: nb.name || '', created: nb.created };
+  const ops = [], inverse = [];
+  c.docs.forEach((d) => {
+    ops.push({ t: 'set', ref: d.ref, data: { nb: to.id }, merge: true });
+    inverse.push({ t: 'set', ref: d.ref, data: { nb: id }, merge: true });
+  });
+  Object.keys(c.n).forEach((k) => { if (c.n[k]) { ops.push(inc(to.id, k, c.n[k])); inverse.push(inc(to.id, k, -c.n[k])); } });
+  ops.push({ t: 'del', ref: rNb(id) });
+  inverse.unshift({ t: 'set', ref: rNb(id), data: Object.assign({ name: before.name, created: before.created }, c.n) });
+  write(ops, '공책을 지우지 못했어요');
+  state.notebooks = state.notebooks.filter((x) => x.id !== id);
+  Object.keys(c.n).forEach((k) => { to[k] = (to[k] || 0) + c.n[k]; });
+  setNbPop(false);
+  selectNb(to.id);
+  nbBtn.focus();
+  undoable(c.docs.length ? '"' + nbLabel(to) + '" 공책으로 옮기고 지웠어요' : '공책을 지웠어요', inverse, () => {
+    if (!nbById(id)) state.notebooks.push(Object.assign({}, before, c.n));
+    selectNb(id);
+  });
+}
+const offlineDel = () => toast('공책은 인터넷에 연결된 상태에서 지울 수 있어요');
+$('#nbDel').addEventListener('click', async () => {
+  const nb = nbById(ui.sel), to = nb && nbNeighbor(nb);
+  if (!nb || !to) return;
+  const btn = $('#nbDel');
+  btn.disabled = true;
+  let c;
+  try { c = await nbContents(nb.id); } catch (e) { console.error(e); btn.disabled = false; offlineDel(); return; }
+  btn.disabled = false;
+  if (nbPop.hidden || ui.sel !== nb.id) return;
+  if (!c.docs.length) { deleteNotebook(nb, to, c); return; }
+  nbDelId = nb.id;
+  $('#nbConfirmText').textContent = '"' + nbLabel(nb) + '" 공책을 지울까요? 안에 있는 ' + nbCounts([c.n]) + '는 "' + nbLabel(to) + '" 공책으로 옮겨져요.';
+  btn.hidden = true; $('#nbConfirm').hidden = false;
+  $('#nbDelOk').focus();
+});
+$('#nbDelCancel').addEventListener('click', () => { resetNbDel(); $('#nbDel').focus(); });
+$('#nbDelOk').addEventListener('click', async () => {
+  const nb = nbById(nbDelId), to = nb && nbNeighbor(nb);
+  $('#nbDelOk').disabled = true;
+  let c = null;
+  if (nb && to) { try { c = await nbContents(nb.id); } catch (e) { console.error(e); offlineDel(); } }
+  $('#nbDelOk').disabled = false;
+  resetNbDel();
+  if (nb && to && c) deleteNotebook(nb, to, c);
 });
 
 function itemHTML(it) {
