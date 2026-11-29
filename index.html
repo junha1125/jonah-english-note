@@ -391,7 +391,6 @@ ins{background:var(--insbg);color:var(--ins);text-decoration:none;border-radius:
 .tab-sep{flex:none;align-self:center;width:1px;height:16px;margin:0 8px;background:#d0d7de}
 
 body.signed-in[data-view=phrases]:not(.sheet-open) .cover-btn,body.signed-in[data-view=potter]:not(.sheet-open) .cover-btn{display:inline-flex}
-body[data-view=phrases] .nb-wrap,body[data-view=potter] .nb-wrap{visibility:hidden}
 
 .ptools{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
 .ptools .tools{margin-left:auto}
@@ -540,7 +539,7 @@ body:not(.signed-in) .cover-btn{display:none}
           <div class="nb-list" id="nbList"></div>
           <label class="nb-rename" id="nbRename"><span class="nb-rename-label">이 공책 이름</span><input id="nbInput" autocomplete="off"></label>
           <button type="button" class="nb-new" id="nbNew">새 공책 시작하기</button>
-          <p class="nb-note">단어와 일기가 많이 쌓이면 새 공책을 시작하세요. 지난 공책은 여기서 언제든 다시 열 수 있어요.</p>
+          <p class="nb-note">공책에 내용이 많이 쌓이면 새 공책을 시작하세요. 지난 공책은 여기서 언제든 다시 열 수 있어요.</p>
         </div>
       </div>
     </div>
@@ -749,6 +748,7 @@ body:not(.signed-in) .cover-btn{display:none}
       </div>
       <p class="s-help">컴퓨터의 영어공부 폴더 안 audio 폴더에 mp3를 넣고 GitHub에 올린 다음, 파일 이름을 적으면 연결돼요.</p>
     </fieldset>
+    <label class="s-field s-nb" id="pNbWrap"><span class="s-label">공책</span><select id="pNb"></select></label>
     <fieldset class="s-marks">
       <legend class="s-label">점</legend>
       <label class="s-mark s-none"><input type="radio" name="pMark" value=""><span>없음</span></label>
@@ -778,7 +778,7 @@ const $ = (s) => document.querySelector(s);
 const WD = ['일', '월', '화', '수', '목', '금', '토'];
 
 let state = { notebooks: [], items: [], diary: [] };
-let phr = [], phrReady = false, unsubPhr = null;
+let phr = [], phrReady = false, phrMigrating = false;
 const ui = { view: 'words', filter: 'all', q: '', sort: 'new', limit: 80, deck: 'redblue', order: 'shuffle', sel: null, hideEn: false };
 const peeks = new Set();
 let A = null, F = null, auth = null, db = null, uid = null, userEmail = '';
@@ -869,13 +869,13 @@ const diaryDoc = (x) => ({ nb: x.nb, date: x.date, orig: x.orig, fix: x.fix || '
 const cPhr = () => F.collection(db, ...P('phrases'));
 const rPhr = (id) => F.doc(db, ...P('phrases', id));
 function phrDoc(p) {
-  const d = { deck: p.deck, src: p.src || '', ko: p.ko || '', en: p.en || '', note: p.note || '', audioM: p.audioM || '', audioF: p.audioF || '', mark: p.mark || null, noted: !!p.noted, created: p.created, updated: p.updated };
+  const d = { nb: p.nb || '', deck: p.deck, src: p.src || '', ko: p.ko || '', en: p.en || '', note: p.note || '', audioM: p.audioM || '', audioF: p.audioF || '', mark: p.mark || null, noted: !!p.noted, created: p.created, updated: p.updated };
   if (p.deck === 'potter') { d.ch = +p.ch || 1; d.ord = +p.ord || 0; }
   return d;
 }
 function normPhr(v, id) {
   const deck = v.deck === 'potter' ? 'potter' : 'daily', created = +v.created || Date.now();
-  const p = { id: String(id), deck, src: String(v.src || (deck === 'potter' ? 'BK' : 'Daily')), ko: String(v.ko || ''), en: String(v.en || ''), note: String(v.note || ''), audioM: String(v.audioM || ''), audioF: String(v.audioF || ''), mark: v.mark === 'red' || v.mark === 'blue' ? v.mark : null, noted: !!v.noted, created, updated: +v.updated || created };
+  const p = { id: String(id), nb: String(v.nb || ''), deck, src: String(v.src || (deck === 'potter' ? 'BK' : 'Daily')), ko: String(v.ko || ''), en: String(v.en || ''), note: String(v.note || ''), audioM: String(v.audioM || ''), audioF: String(v.audioF || ''), mark: v.mark === 'red' || v.mark === 'blue' ? v.mark : null, noted: !!v.noted, created, updated: +v.updated || created };
   if (deck === 'potter') { p.ch = Math.max(1, parseInt(v.ch, 10) || 1); p.ord = +v.ord || 0; }
   return p;
 }
@@ -1038,17 +1038,22 @@ function renderAll() {
 }
 
 const nbPop = $('#nbPop'), nbBtn = $('#nbBtn');
+const NB_COUNTS = [['words', '단어'], ['daily', '표현'], ['potter', '해리포터'], ['diaries', '일기']];
+function nbCounts(list) {
+  const parts = NB_COUNTS.map(([k, label]) => [label, list.reduce((s, n) => s + (n[k] || 0), 0)]).filter(([, c]) => c > 0);
+  return parts.length ? parts.map(([label, c]) => label + ' ' + c + '개').join(', ') : '비어 있어요';
+}
+const nbIsEmpty = (nb) => !NB_COUNTS.some(([k]) => nb[k] || 0) && !state.items.some((i) => i.nb === nb.id) && !phr.some((p) => p.nb === nb.id);
 function renderNb() {
   validSel();
   if (!state.notebooks.length) { $('#nbName').textContent = '…'; $('#nbList').innerHTML = ''; return; }
   $('#nbName').textContent = ui.sel === 'all' ? '모든 공책' : nbLabel(nbById(ui.sel));
   const nbs = sortedNbs().reverse();
   let html = nbs.map((nb) => '<button type="button" class="nb-item" data-nb="' + esc(nb.id) + '" aria-pressed="' + (ui.sel === nb.id) + '">' +
-    '<span class="nb-item-name">' + esc(nbLabel(nb)) + '</span><span class="nb-item-n">단어 ' + (nb.words || 0) + '개, 일기 ' + (nb.diaries || 0) + '개</span></button>').join('');
+    '<span class="nb-item-name">' + esc(nbLabel(nb)) + '</span><span class="nb-item-n">' + nbCounts([nb]) + '</span></button>').join('');
   if (nbs.length > 1) {
-    const w = nbs.reduce((s, n) => s + (n.words || 0), 0), d = nbs.reduce((s, n) => s + (n.diaries || 0), 0);
     html += '<button type="button" class="nb-item nb-all" data-nb="all" aria-pressed="' + (ui.sel === 'all') + '">' +
-      '<span class="nb-item-name">모든 공책 함께 보기</span><span class="nb-item-n">단어 ' + w + '개, 일기 ' + d + '개</span></button>';
+      '<span class="nb-item-name">모든 공책 함께 보기</span><span class="nb-item-n">' + nbCounts(nbs) + '</span></button>';
   }
   $('#nbList').innerHTML = html;
   const rn = $('#nbRename'), input = $('#nbInput');
@@ -1071,7 +1076,7 @@ $('#nbList').addEventListener('click', (e) => {
 });
 function selectNb(id) {
   ui.sel = id; validSel(); savePrefs();
-  ui.limit = 80; peeks.clear();
+  ui.limit = 80; peeks.clear(); ppeeks.clear();
   subscribeScope();
   renderAll();
   if (ui.view === 'review') startDeck();
@@ -1088,7 +1093,7 @@ $('#nbInput').addEventListener('input', (e) => {
 $('#nbInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); setNbPop(false); nbBtn.focus(); } });
 $('#nbNew').addEventListener('click', () => {
   const last = latestNb(); if (!last) return;
-  if (!(last.words || 0) && !(last.diaries || 0) && !state.items.some((i) => i.nb === last.id)) {
+  if (nbIsEmpty(last)) {
     selectNb(last.id); setNbPop(false); toast('아직 비어 있는 새 공책이 있어서 그 공책을 열었어요'); return;
   }
   const nb = { id: newId(), name: '', created: Date.now(), words: 0, diaries: 0 };
@@ -1096,7 +1101,7 @@ $('#nbNew').addEventListener('click', () => {
   write([{ t: 'set', ref: rNb(nb.id), data: { name: '', created: nb.created, words: 0, diaries: 0 } }], '새 공책을 만들지 못했어요');
   const prevSel = ui.sel;
   selectNb(nb.id); setNbPop(false);
-  undoable('새 공책을 시작했어요. 이제 추가하는 단어와 일기는 여기에 들어가요.', [{ t: 'del', ref: rNb(nb.id) }], () => {
+  undoable('새 공책을 시작했어요. 이제 추가하는 단어, 표현, 해리포터, 일기는 여기에 들어가요.', [{ t: 'del', ref: rNb(nb.id) }], () => {
     state.notebooks = state.notebooks.filter((n) => n.id !== nb.id);
     selectNb(prevSel && prevSel !== nb.id ? prevSel : latestNb().id);
   });
@@ -1576,25 +1581,43 @@ function normalizeImport(d) {
 function importData(d) {
   const data = normalizeImport(d);
   const ops = [];
-  data.phrases.forEach((p) => ops.push({ t: 'set', ref: rPhr(p.id), data: phrDoc(p) }));
-  if (data.phrases.length) ensurePhrases();
+  const imported = new Set(data.notebooks.map((n) => n.id));
+  const newest = data.notebooks.length ? data.notebooks.reduce((a, b) => (b.created > a.created ? b : a), data.notebooks[0]).id : null;
+  data.into = newest || targetNb();
+  const known = new Set(phr.map((p) => p.id)), bump = {};
+  data.phrases.forEach((p) => {
+    if (!p.nb || !(imported.has(p.nb) || nbById(p.nb))) p.nb = data.into;
+    ops.push({ t: 'set', ref: rPhr(p.id), data: phrDoc(p) });
+    if (imported.has(p.nb) || known.has(p.id)) return;
+    bump[p.nb] = bump[p.nb] || { daily: 0, potter: 0 };
+    bump[p.nb][p.deck]++;
+  });
+  Object.keys(bump).forEach((id) => ['daily', 'potter'].forEach((k) => {
+    if (!bump[id][k]) return;
+    ops.push(inc(id, k, bump[id][k]));
+    const nb = nbById(id); if (nb) nb[k] = (nb[k] || 0) + bump[id][k];
+  }));
   if (!data.notebooks.length) { write(ops, '백업을 불러오지 못했어요'); return data; }
+  const counts = (id) => ({
+    words: data.items.filter((i) => i.nb === id).length, diaries: data.diary.filter((x) => x.nb === id).length,
+    daily: data.phrases.filter((p) => p.nb === id && p.deck === 'daily').length, potter: data.phrases.filter((p) => p.nb === id && p.deck === 'potter').length,
+  });
   if (state.notebooks.length === 1) {
     const only = state.notebooks[0];
-    if (!(only.words || 0) && !(only.diaries || 0) && !state.items.length && !state.diary.length && !data.notebooks.some((n) => n.id === only.id)) ops.push({ t: 'del', ref: rNb(only.id) });
+    if (nbIsEmpty(only) && !state.diary.length && !imported.has(only.id)) ops.push({ t: 'del', ref: rNb(only.id) });
   }
-  data.notebooks.forEach((n) => ops.push({ t: 'set', ref: rNb(n.id), data: { name: n.name, created: n.created, words: data.items.filter((i) => i.nb === n.id).length, diaries: data.diary.filter((x) => x.nb === n.id).length }, merge: true }));
+  data.notebooks.forEach((n) => ops.push({ t: 'set', ref: rNb(n.id), data: Object.assign({ name: n.name, created: n.created }, counts(n.id)), merge: true }));
   data.items.forEach((it) => ops.push({ t: 'set', ref: rItem(it.id), data: itemDoc(it) }));
   data.diary.forEach((x) => ops.push({ t: 'set', ref: rDiary(x.id), data: diaryDoc(x) }));
   write(ops, '백업을 불러오지 못했어요');
   const removed = ops.filter((o) => o.t === 'del').map((o) => o.ref.id);
   state.notebooks = state.notebooks.filter((n) => !removed.includes(n.id));
   data.notebooks.forEach((n) => {
-    const row = { id: n.id, name: n.name, created: n.created, words: data.items.filter((i) => i.nb === n.id).length, diaries: data.diary.filter((x) => x.nb === n.id).length };
+    const row = Object.assign({ id: n.id, name: n.name, created: n.created }, counts(n.id));
     const at = state.notebooks.findIndex((x) => x.id === n.id);
     if (at >= 0) state.notebooks[at] = row; else state.notebooks.push(row);
   });
-  ui.sel = data.notebooks.reduce((a, b) => (b.created > a.created ? b : a), data.notebooks[0]).id;
+  ui.sel = newest;
   savePrefs();
   return data;
 }
@@ -1636,7 +1659,7 @@ $('#importFile').addEventListener('change', (e) => {
       const parts = [], np = data.phrases.filter((p) => p.deck === 'daily').length;
       if (data.notebooks.length) parts.push('공책 ' + data.notebooks.length + '권', '단어 ' + data.items.length + '개', '일기 ' + data.diary.length + '개');
       if (data.phrases.length) parts.push('표현 ' + np + '개', '해리포터 ' + (data.phrases.length - np) + '개');
-      toast('백업을 불러왔어요. ' + (parts.join(', ') || '불러올 내용이 없었어요.'));
+      toast((data.notebooks.length || !data.phrases.length ? '백업을 불러왔어요. ' : '"' + nbLabel(nbById(data.into)) + '" 공책에 불러왔어요. ') + (parts.join(', ') || '불러올 내용이 없었어요.'));
     } catch (err) { console.error(err); toast('이 파일은 백업 파일 형식이 아니에요. 이 사이트나 시안에서 받은 JSON 파일을 골라 주세요.'); }
     e.target.value = '';
   };
@@ -1652,14 +1675,6 @@ const PF = {
 const pui = { daily: { f: 'all', q: '' }, potter: { f: 'all', ch: 'all', q: '' } };
 const ppeeks = new Set();
 const findPhr = (id) => phr.find((p) => p.id === id);
-function ensurePhrases() {
-  if (unsubPhr || !uid) return;
-  unsubPhr = F.onSnapshot(cPhr(), { includeMetadataChanges: true }, (snap) => {
-    phr = snap.docs.map(fromPhr);
-    if (!(snap.metadata.fromCache && snap.empty)) phrReady = true;
-    scheduleRender();
-  }, onListenError);
-}
 function setPhrFields(p, fields, focus) {
   const prev = { updated: p.updated };
   Object.keys(fields).forEach((k) => { prev[k] = p[k]; p[k] = fields[k]; });
@@ -1740,6 +1755,7 @@ function pitemHTML(p) {
     pairsHTML(p) +
     (p.note ? '<p class="pnote"><span class="mask">' + fmt(p.note).replace(/\n/g, '<br>') + '</span></p>' : '') +
     '<div class="pfoot"><span class="psrc" title="' + esc(SRC_NAME[p.src] || p.src) + '">' + esc(p.src) + '</span>' + audioHTML(p) +
+      (ui.sel === 'all' ? '<span class="nb-tag">' + esc(nbLabel(nbById(p.nb))) + '</span>' : '') +
       '<span class="spacer"></span>' +
       '<button type="button" class="act act-noted" data-a="pnoted" aria-pressed="' + !!p.noted + '"><span class="box" aria-hidden="true"></span>노트에 옮김</button>' +
       '<button type="button" class="act act-edit" data-a="pedit">고치기</button>' +
@@ -1790,8 +1806,15 @@ function renderPhrases(deck) {
       '<ol class="plist">' + g.items.map(pitemHTML).join('') + '</ol></section>').join('');
   }
   if (!arr.length) {
+    const noun = deck === 'daily' ? '표현' : '문장', one = ui.sel !== 'all' && state.notebooks.length > 1;
+    let msg = '', extra = '';
+    if (!base.length) msg = one ? '이 공책에는 아직 ' + noun + '이 없어요. 오른쪽 위 추가 버튼으로 적어 보세요.' : '아직 ' + noun + '이 없어요. 오른쪽 위 추가 버튼으로 적어 보세요.';
+    else if (s.q) {
+      msg = '"' + s.q + '"와 맞는 ' + noun + '이 ' + (one ? '이 공책에는 없어요.' : '없어요.');
+      if (one) extra = '<button type="button" class="btn small" data-a="search-all">모든 공책에서 찾기</button>';
+    } else msg = '이 묶음에는 아직 ' + noun + '이 없어요.';
+    empty.innerHTML = '<p>' + esc(msg) + '</p>' + extra;
     empty.hidden = false;
-    empty.innerHTML = '<p>' + (s.q ? '"' + esc(s.q) + '"와 맞는 문장이 없어요.' : base.length ? '이 묶음에는 아직 문장이 없어요.' : '아직 문장이 없어요. 오른쪽 위 추가 버튼으로 적어 보세요.') + '</p>';
   } else { empty.hidden = true; empty.innerHTML = ''; }
 }
 
@@ -1809,6 +1832,7 @@ function onPhraseClick(deck) {
     if (t.closest('.padd')) { openPSheet(null, deck); return; }
     const b = t.closest('[data-a]');
     if (!b) return;
+    if (b.dataset.a === 'search-all') { selectNb('all'); return; }
     const p = li && findPhr(li.dataset.id);
     if (!p) return;
     const a = b.dataset.a;
@@ -1827,6 +1851,7 @@ function onPhraseClick(deck) {
   $('#ps-' + deck).addEventListener('input', (e) => { pui[deck].q = e.target.value.trim(); renderPhrases(deck); });
 });
 
+const LAST_CH_KEY = 'englishNote.lastChapter.v1';
 let psId = null, psDeck = 'daily', psLast = null;
 function openPSheet(p, deck) {
   psId = p ? p.id : null; psDeck = p ? p.deck : deck; psLast = document.activeElement;
@@ -1834,7 +1859,13 @@ function openPSheet(p, deck) {
   document.querySelectorAll('.ps-daily').forEach((el) => { el.hidden = psDeck !== 'daily'; });
   $('#psTitle').textContent = p ? (psDeck === 'potter' ? '문장 고치기' : '표현 고치기') : (psDeck === 'potter' ? '해리포터 문장 추가' : '표현 추가');
   const top = phr.filter((x) => x.deck === 'potter').sort(potterSort)[0];
-  $('#pCh').value = p ? (p.ch || '') : (top ? top.ch : 1);
+  let lastCh = 0;
+  try { lastCh = +localStorage.getItem(LAST_CH_KEY) || 0; } catch (e) { }
+  $('#pCh').value = p ? (p.ch || '') : Math.max(top ? top.ch : 1, lastCh || 1);
+  const nbs = sortedNbs().reverse();
+  $('#pNb').innerHTML = nbs.map((nb) => '<option value="' + esc(nb.id) + '">' + esc(nbLabel(nb)) + '</option>').join('');
+  $('#pNb').value = p && nbById(p.nb) ? p.nb : targetNb();
+  $('#pNbWrap').hidden = nbs.length < 2;
   $('#pSrcP').value = p && p.deck === 'potter' ? p.src : (top ? top.src : 'WP');
   $('#pSrcD').value = p && p.deck === 'daily' ? p.src : '빨모쌤';
   $('#pKo').value = p ? p.ko : ''; $('#pEn').value = p ? p.en : ''; $('#pNote').value = p ? p.note : '';
@@ -1857,6 +1888,7 @@ function closePSheet() {
 }
 $('#psheet').addEventListener('submit', (e) => {
   e.preventDefault();
+  if (!state.notebooks.length) { toast('공책을 준비하는 중이에요. 잠시 후 다시 눌러 주세요.'); return; }
   const ko = $('#pKo').value.trim(), en = $('#pEn').value.trim();
   if (!en) { toast('영어 문장을 적어 주세요'); $('#pEn').focus(); return; }
   const m = document.querySelector('input[name="pMark"]:checked');
@@ -1864,21 +1896,29 @@ $('#psheet').addEventListener('submit', (e) => {
   const fields = { ko, en, note: $('#pNote').value.trim(), mark: m && m.value ? m.value : null, noted: $('#pNoted').checked, updated: now };
   if (psDeck === 'potter') Object.assign(fields, { ch: Math.max(1, parseInt($('#pCh').value, 10) || 1), src: $('#pSrcP').value });
   else Object.assign(fields, { src: $('#pSrcD').value, audioM: audioPath($('#pAudM').value), audioF: audioPath($('#pAudF').value) });
+  if (psDeck === 'potter') { try { localStorage.setItem(LAST_CH_KEY, String(fields.ch)); } catch (err) { } }
   const old = psId && findPhr(psId);
+  const oldNb = old ? old.nb : null, newNb = $('#pNb').value && nbById($('#pNb').value) ? $('#pNb').value : (old && old.nb ? old.nb : targetNb());
+  fields.nb = newNb;
   let p = old;
   if (old) Object.assign(old, fields);
   else {
     p = Object.assign({ id: 'n' + newId(), deck: psDeck, audioM: '', audioF: '', created: now, ord: -now }, fields);
     phr.unshift(p);
   }
-  write([{ t: 'set', ref: rPhr(p.id), data: phrDoc(p) }], old ? '저장하지 못했어요' : '추가하지 못했어요');
+  const ops = [{ t: 'set', ref: rPhr(p.id), data: phrDoc(p) }];
+  const bumpNb = (id, n) => { ops.push(inc(id, p.deck, n)); const nb = nbById(id); if (nb) nb[p.deck] = Math.max(0, (nb[p.deck] || 0) + n); };
+  if (!old) bumpNb(newNb, 1);
+  else if (oldNb !== newNb) { if (oldNb) bumpNb(oldNb, -1); bumpNb(newNb, 1); }
+  write(ops, old ? '저장하지 못했어요' : '추가하지 못했어요');
   const deck = psDeck;
   if (!old && (!pmatch(p, pui[deck].f) || (pui[deck].q && !ptext(p, pui[deck].q)))) {
     pui[deck].f = 'all'; pui[deck].q = ''; $('#ps-' + deck).value = '';
   }
   if (!old && deck === 'potter' && pui.potter.ch !== 'all' && String(pui.potter.ch) !== String(p.ch)) pui.potter.ch = 'all';
   closePSheet(); renderAll();
-  toast(old ? '저장했어요' : '추가했어요');
+  const label = '"' + nbLabel(nbById(newNb)) + '" 공책';
+  toast(old ? (oldNb !== newNb ? label + '으로 옮겼어요' : '저장했어요') : (ui.sel === 'all' || newNb !== ui.sel ? label + '에 추가했어요' : '추가했어요'));
 });
 $('#pCancel').addEventListener('click', closePSheet);
 $('#psheetBack').addEventListener('mousedown', (e) => { if (e.target === e.currentTarget) closePSheet(); });
@@ -1887,9 +1927,10 @@ $('#pDelete').addEventListener('click', () => {
   closePSheet();
   if (!p) return;
   phr = phr.filter((x) => x.id !== p.id);
-  write([{ t: 'del', ref: rPhr(p.id) }], '삭제하지 못했어요');
+  const nb = nbById(p.nb); if (nb) nb[p.deck] = Math.max(0, (nb[p.deck] || 0) - 1);
+  write([{ t: 'del', ref: rPhr(p.id) }].concat(p.nb ? [inc(p.nb, p.deck, -1)] : []), '삭제하지 못했어요');
   renderAll();
-  undoable('삭제했어요', [{ t: 'set', ref: rPhr(p.id), data: phrDoc(p) }]);
+  undoable('삭제했어요', [{ t: 'set', ref: rPhr(p.id), data: phrDoc(p) }].concat(p.nb ? [inc(p.nb, p.deck, 1)] : []));
 });
 ['#pKo', '#pEn', '#pNote'].forEach((x) => $(x).addEventListener('input', (e) => autoGrow(e.target)));
 document.querySelectorAll('[data-try]').forEach((b) => b.addEventListener('click', () => {
@@ -1965,7 +2006,8 @@ function tcardHTML(sec, x) {
     en = (pr ? pr.map((q) => q[1]) : splitLines(x.en)).map((t) => '<span class="t-line">' + fmt(t) + '</span>').join('');
     note = x.note ? fmt(x.note).replace(/\n/g, '<br>') : '';
     foot = (sec === 'potter' ? '<span class="psrc">Ch ' + esc(x.ch) + '</span>' : '') +
-      '<span class="psrc" title="' + esc(SRC_NAME[x.src] || x.src) + '">' + esc(x.src) + '</span>' + audioHTML(x);
+      '<span class="psrc" title="' + esc(SRC_NAME[x.src] || x.src) + '">' + esc(x.src) + '</span>' + audioHTML(x) +
+      (ui.sel === 'all' ? '<span class="psrc">' + esc(nbLabel(nbById(x.nb))) + '</span>' : '');
   }
   return '<li class="tcard m-' + (x.mark || 'none') + (shown ? ' show' : '') + '" data-sec="' + sec + '" data-id="' + esc(x.id) + '">' +
     '<button type="button" class="mark-cycle" data-a="tcycle" aria-label="점 바꾸기, 지금 ' + markName + '"><span></span></button>' +
@@ -2032,7 +2074,6 @@ function setView(v) {
   $('#view-today').hidden = v !== 'today';
   $('#view-review').hidden = v !== 'review';
   $('#view-diary').hidden = v !== 'diary';
-  if (v === 'phrases' || v === 'potter' || v === 'today') ensurePhrases();
   if (v === 'phrases') renderPhrases('daily');
   if (v === 'potter') renderPhrases('potter');
   if (v === 'today') renderToday();
@@ -2086,9 +2127,10 @@ function subscribeScope(force) {
   if (key === scopeKey && !force) return;
   scopeKey = key;
   scopeUnsubs.forEach((u) => u()); scopeUnsubs = [];
-  itemsReady = false; diaryReady = false;
+  itemsReady = false; diaryReady = false; phrReady = false;
   const qi = key === 'all' ? cItems() : F.query(cItems(), F.where('nb', '==', key));
   const qd = key === 'all' ? cDiary() : F.query(cDiary(), F.where('nb', '==', key));
+  const qp = key === 'all' ? cPhr() : F.query(cPhr(), F.where('nb', '==', key));
   scopeUnsubs.push(F.onSnapshot(qi, { includeMetadataChanges: true }, (snap) => {
     state.items = snap.docs.map(fromItem);
     itemsReady = true;
@@ -2101,6 +2143,32 @@ function subscribeScope(force) {
     healCount('diaries', state.diary, snap.metadata);
     scheduleRender();
   }, onListenError));
+  scopeUnsubs.push(F.onSnapshot(qp, { includeMetadataChanges: true }, (snap) => {
+    phr = snap.docs.map(fromPhr);
+    if (!(snap.metadata.fromCache && snap.empty)) phrReady = true;
+    healCount('daily', phr.filter((p) => p.deck === 'daily'), snap.metadata);
+    healCount('potter', phr.filter((p) => p.deck === 'potter'), snap.metadata);
+    scheduleRender();
+  }, onListenError));
+}
+async function migratePhrases() {
+  const key = 'englishNote.phrNb.v1';
+  try { if (phrMigrating || localStorage.getItem(key) === uid) return; } catch (e) { return; }
+  phrMigrating = true;
+  try {
+    const snap = await F.getDocs(cPhr());
+    const lost = snap.docs.filter((d) => !(d.data() || {}).nb);
+    const nb = latestNb();
+    if (lost.length && nb) {
+      const ops = lost.map((d) => ({ t: 'set', ref: d.ref, data: { nb: nb.id }, merge: true }));
+      const np = lost.filter((d) => (d.data() || {}).deck === 'potter').length, nd = lost.length - np;
+      if (nd) ops.push(inc(nb.id, 'daily', nd));
+      if (np) ops.push(inc(nb.id, 'potter', np));
+      write(ops, '표현을 공책에 넣지 못했어요');
+    }
+    localStorage.setItem(key, uid);
+  } catch (e) { console.error(e); }
+  phrMigrating = false;
 }
 function healCount(field, list, meta) {
   if (ui.sel === 'all' || meta.fromCache || meta.hasPendingWrites || pending > 0) return;
@@ -2116,7 +2184,6 @@ function startSession(user) {
   loadPrefs();
   nbReady = false; nbFromServer = false; itemsReady = false; diaryReady = false; scopeKey = null;
   state = { notebooks: [], items: [], diary: [] };
-  if (unsubPhr) { unsubPhr(); unsubPhr = null; }
   phr = []; phrReady = false;
   updateSync();
   const dr = loadDraft();
@@ -2128,7 +2195,7 @@ function startSession(user) {
     else $('#dMode').textContent = '쓰던 일기를 불러왔어요';
   }
   unsubNb = F.onSnapshot(cNb(), { includeMetadataChanges: true }, (snap) => {
-    state.notebooks = snap.docs.map((d) => { const v = d.data() || {}; return { id: d.id, name: v.name || '', created: +v.created || 0, words: +v.words || 0, diaries: +v.diaries || 0 }; });
+    state.notebooks = snap.docs.map((d) => { const v = d.data() || {}; return { id: d.id, name: v.name || '', created: +v.created || 0, words: +v.words || 0, diaries: +v.diaries || 0, daily: +v.daily || 0, potter: +v.potter || 0 }; });
     nbReady = true;
     if (!snap.metadata.fromCache) nbFromServer = true;
     if (!state.notebooks.length && !snap.metadata.fromCache && !creatingFirst) {
@@ -2139,6 +2206,7 @@ function startSession(user) {
     }
     validSel();
     subscribeScope();
+    if (nbFromServer) migratePhrases();
     updateSync();
     scheduleRender();
   }, onListenError);
@@ -2147,8 +2215,7 @@ function startSession(user) {
 function endSession() {
   if (unsubNb) { unsubNb(); unsubNb = null; }
   scopeUnsubs.forEach((u) => u()); scopeUnsubs = []; scopeKey = null;
-  if (unsubPhr) { unsubPhr(); unsubPhr = null; }
-  uid = null; userEmail = ''; creatingFirst = false;
+  uid = null; userEmail = ''; creatingFirst = false; phrMigrating = false;
   state = { notebooks: [], items: [], diary: [] };
   phr = []; phrReady = false; ppeeks.clear(); tShown.clear();
   document.body.classList.remove('signed-in', 'hide-en');
