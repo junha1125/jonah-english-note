@@ -408,6 +408,12 @@ body.signed-in[data-view=phrases]:not(.sheet-open) .cover-btn,body.signed-in[dat
 .pko strong,.pen strong{font-weight:650;background:linear-gradient(transparent 62%,#fff0a3 62%)}
 .pnote{margin-top:8px;font-size:13.5px;line-height:1.6;color:var(--muted)}
 .pnote::before{content:'※ ';color:var(--ghost)}
+.pmeta{display:grid;grid-template-columns:30px minmax(0,1fr);column-gap:10px;row-gap:4px;margin:10px 0 0}
+.pmeta dt{padding-top:1px;font-size:11.5px;font-weight:600;line-height:1.75;color:#8c959f;white-space:nowrap}
+.pmeta dd{margin:0;font-size:13.5px;line-height:1.6;color:var(--muted)}
+.pmeta dd.m-ex p{font-size:14.5px;color:#4b535c}
+.pmeta dd.m-ex p+p{margin-top:1px}
+.pmeta dd.m-scene{font-size:13px}
 .pfoot{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-top:9px;min-height:24px;font-size:12.5px;color:var(--muted)}
 .pfoot .spacer{flex:1}
 .psrc{padding:1px 8px;border-radius:999px;background:var(--soft);box-shadow:inset 0 0 0 1px var(--rule);font-size:11.5px;font-weight:600;color:var(--muted);white-space:nowrap}
@@ -473,6 +479,9 @@ body.signed-in[data-view=phrases]:not(.sheet-open) .cover-btn,body.signed-in[dat
 .tcard:not(.show) .t-note{display:none}
 .t-note{font-size:13px;line-height:1.55;color:var(--muted)}
 .t-note::before{content:'※ ';color:var(--ghost)}
+.tcard:not(.show) .t-scene{display:none}
+.t-scene{font-size:13px;line-height:1.55;color:var(--muted)}
+.t-scene::before{content:'장면  ';font-size:11.5px;font-weight:600;color:#8c959f}
 .t-foot{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:auto;padding-top:2px}
 .t-empty{margin-top:12px;font-size:14px;color:var(--muted)}
 
@@ -488,6 +497,7 @@ body.signed-in[data-view=phrases]:not(.sheet-open) .cover-btn,body.signed-in[dat
   .chips-ch .chip{flex:none}
   .pairs{column-gap:14px}
   .pko,.pen{font-size:14.5px}
+  .pmeta dd.m-ex p{font-size:13.5px}
   .phead{column-gap:14px}
   .t-grid{grid-template-columns:minmax(0,1fr)}
 }
@@ -750,6 +760,8 @@ body:not(.signed-in) .cover-btn{display:none}
     <label class="s-field"><span class="s-label">한국어 (여러 문장이면 줄을 바꿔요)</span><textarea id="pKo" rows="2"></textarea></label>
     <label class="s-field"><span class="s-label">영어 (한국어와 같은 순서로 한 줄씩, **굵게** 가능)</span><textarea id="pEn" lang="en" rows="2"></textarea></label>
     <label class="s-field"><span class="s-label">노트</span><textarea id="pNote" rows="1"></textarea></label>
+    <label class="s-field ps-potter"><span class="s-label">예문 (내가 만든 문장, 한 줄에 하나씩, **굵게** 가능)</span><textarea id="pExs" lang="en" rows="1"></textarea></label>
+    <label class="s-field ps-potter"><span class="s-label">장면 (해리포터에서 어떤 상황인지 영어로 짧게, 모르면 비워요)</span><textarea id="pScene" lang="en" rows="1"></textarea></label>
     <fieldset class="s-audio ps-daily">
       <legend class="s-label">음성 파일</legend>
       <div class="s-aud-row">
@@ -886,12 +898,13 @@ const cPhr = () => F.collection(db, ...P('phrases'));
 const rPhr = (id) => F.doc(db, ...P('phrases', id));
 function phrDoc(p) {
   const d = { nb: p.nb || '', deck: p.deck, src: p.src || '', ko: p.ko || '', en: p.en || '', note: p.note || '', audioM: p.audioM || '', audioF: p.audioF || '', mark: p.mark || null, noted: !!p.noted, created: p.created, updated: p.updated };
-  if (p.deck === 'potter') { d.ch = +p.ch || 1; d.ord = +p.ord || 0; }
+  if (p.deck === 'potter') { d.ch = +p.ch || 1; d.ord = +p.ord || 0; d.exs = (p.exs || []).filter(Boolean); d.scene = p.scene || ''; }
   return d;
 }
+const cleanExs = (v) => (Array.isArray(v) ? v : [v]).map((s) => String(s || '').trim()).filter(Boolean);
 function normPhr(v, id) {
   const deck = v.deck === 'potter' ? 'potter' : 'daily', created = +v.created || Date.now();
-  const p = { id: String(id), nb: String(v.nb || ''), deck, src: String(v.src || (deck === 'potter' ? 'BK' : 'Daily')), ko: String(v.ko || ''), en: String(v.en || ''), note: String(v.note || ''), audioM: String(v.audioM || ''), audioF: String(v.audioF || ''), mark: v.mark === 'red' || v.mark === 'blue' ? v.mark : null, noted: !!v.noted, created, updated: +v.updated || created };
+  const p = { id: String(id), nb: String(v.nb || ''), deck, src: String(v.src || (deck === 'potter' ? 'BK' : 'Daily')), ko: String(v.ko || ''), en: String(v.en || ''), note: String(v.note || ''), exs: v.exs ? cleanExs(v.exs) : [], scene: String(v.scene || '').trim(), audioM: String(v.audioM || ''), audioF: String(v.audioF || ''), mark: v.mark === 'red' || v.mark === 'blue' ? v.mark : null, noted: !!v.noted, created, updated: +v.updated || created };
   if (deck === 'potter') { p.ch = Math.max(1, parseInt(v.ch, 10) || 1); p.ord = +v.ord || 0; }
   return p;
 }
@@ -1726,12 +1739,37 @@ menu.addEventListener('click', async (e) => {
     try { await A.signOut(auth); } catch (err) { toast('로그아웃하지 못했어요'); }
   }
 });
+// A patch file ({ "phrasePatches": [{ id, ko?, en?, note?, scene?, exs? }] }) changes only the listed fields of phrases that already exist.
+// It has no "phrases" key on purpose, so an older version of the site rejects it instead of importing half-empty phrases.
+const PATCH_KEYS = ['ko', 'en', 'note', 'scene', 'exs'];
+async function patchPhrases(list) {
+  toast('고칠 문장을 찾는 중이에요…');
+  try {
+    const have = new Set((await F.getDocs(cPhr())).docs.map((d) => d.id));
+    const ops = [], now = Date.now();
+    let miss = 0;
+    list.forEach((x) => {
+      const id = x && typeof x === 'object' && x.id ? String(x.id).replace(/\//g, '_') : '';
+      if (!id || !have.has(id)) { miss++; return; }
+      const data = {};
+      PATCH_KEYS.forEach((k) => { if (k in x) data[k] = k === 'exs' ? cleanExs(x[k]) : String(x[k] == null ? '' : x[k]).trim(); });
+      if (!Object.keys(data).length) return;
+      data.updated = now;
+      ops.push({ t: 'set', ref: rPhr(id), data, merge: true });
+      const p = findPhr(id); if (p) Object.assign(p, data);
+    });
+    if (ops.length) write(ops, '문장을 고치지 못했어요');
+    renderAll();
+    toast(ops.length ? '문장 ' + ops.length + '개를 고쳤어요' + (miss ? ' (' + miss + '개는 찾지 못했어요)' : '') : '고칠 문장을 찾지 못했어요');
+  } catch (err) { console.error(err); toast('문장을 고치지 못했어요. 인터넷 연결을 확인해 주세요.'); }
+}
 $('#importFile').addEventListener('change', (e) => {
   const f = e.target.files && e.target.files[0]; if (!f) return;
   const r = new FileReader();
   r.onload = () => {
     try {
       const d = JSON.parse(r.result);
+      if (d && Array.isArray(d.phrasePatches)) { e.target.value = ''; patchPhrases(d.phrasePatches); return; }
       if (!d || (!Array.isArray(d.items) && !Array.isArray(d.phrases))) throw new Error('bad');
       const data = importData(d);
       if (data.notebooks.length) subscribeScope(true);
@@ -1828,12 +1866,19 @@ function audioHTML(p) {
   return '<span class="auds">' + b(p.audioM, '남', 'm') + b(p.audioF, '여', 'f') + '</span>';
 }
 
+function pmetaHTML(p) {
+  const rows = [];
+  if (p.note) rows.push('<dt>노트</dt><dd class="m-note"><span class="mask">' + fmt(p.note).replace(/\n/g, '<br>') + '</span></dd>');
+  if (p.exs && p.exs.length) rows.push('<dt>예문</dt><dd class="m-ex" lang="en">' + p.exs.map((s) => '<p><span class="mask">' + fmt(s) + '</span></p>').join('') + '</dd>');
+  if (p.scene) rows.push('<dt>장면</dt><dd class="m-scene" lang="en"><span class="mask">' + fmt(p.scene) + '</span></dd>');
+  return rows.length ? '<dl class="pmeta">' + rows.join('') + '</dl>' : '';
+}
 function pitemHTML(p) {
   const markName = p.mark === 'red' ? '빨간 점' : p.mark === 'blue' ? '파란 점' : '점 없음';
   return '<li class="pitem m-' + (p.mark || 'none') + (ppeeks.has(p.id) ? ' peek' : '') + '" data-id="' + esc(p.id) + '">' +
     '<button type="button" class="mark-cycle" data-a="pcycle" aria-label="점 바꾸기, 지금 ' + markName + '"><span></span></button>' +
     pairsHTML(p) +
-    (p.note ? '<p class="pnote"><span class="mask">' + fmt(p.note).replace(/\n/g, '<br>') + '</span></p>' : '') +
+    (p.deck === 'potter' ? pmetaHTML(p) : p.note ? '<p class="pnote"><span class="mask">' + fmt(p.note).replace(/\n/g, '<br>') + '</span></p>' : '') +
     '<div class="pfoot"><span class="psrc" title="' + esc(SRC_NAME[p.src] || p.src) + '">' + esc(p.src) + '</span>' + audioHTML(p) +
       (ui.sel === 'all' ? '<span class="nb-tag">' + esc(nbLabel(nbById(p.nb))) + '</span>' : '') +
       '<span class="spacer"></span>' +
@@ -1850,7 +1895,7 @@ function pmatch(p, f) {
 function ptext(p, q) {
   if (!q) return true;
   q = q.toLowerCase();
-  return [p.ko, p.en, p.note].some((s) => (s || '').toLowerCase().includes(q));
+  return [p.ko, p.en, p.note, p.scene].concat(p.exs || []).some((s) => (s || '').toLowerCase().includes(q));
 }
 const potterSort = (a, b) => (b.ch - a.ch) || ((SRC_ORDER[a.src] ?? 9) - (SRC_ORDER[b.src] ?? 9)) || ((a.ord ?? 0) - (b.ord ?? 0));
 
@@ -1949,6 +1994,7 @@ function openPSheet(p, deck) {
   $('#pSrcP').value = p && p.deck === 'potter' ? p.src : (top ? top.src : 'WP');
   $('#pSrcD').value = p && p.deck === 'daily' ? p.src : '빨모쌤';
   $('#pKo').value = p ? p.ko : ''; $('#pEn').value = p ? p.en : ''; $('#pNote').value = p ? p.note : '';
+  $('#pExs').value = p ? (p.exs || []).join('\n') : ''; $('#pScene').value = p ? p.scene || '' : '';
   $('#pAudM').value = p ? audioName(p.audioM) : ''; $('#pAudF').value = p ? audioName(p.audioF) : '';
   document.querySelectorAll('input[name="pMark"]').forEach((r) => { r.checked = r.value === ((p && p.mark) || ''); });
   $('#pNoted').checked = !!(p && p.noted);
@@ -1956,7 +2002,7 @@ function openPSheet(p, deck) {
   $('#psMeta').textContent = p ? fullDate(p.created) + '에 추가했어요' : '';
   $('#psheetBack').hidden = false;
   document.body.classList.add('sheet-open');
-  requestAnimationFrame(() => ['#pKo', '#pEn', '#pNote'].forEach((x) => autoGrow($(x))));
+  requestAnimationFrame(() => ['#pKo', '#pEn', '#pNote', '#pExs', '#pScene'].forEach((x) => autoGrow($(x))));
   setTimeout(() => $('#pKo').focus(), 30);
 }
 function closePSheet() {
@@ -1974,7 +2020,7 @@ $('#psheet').addEventListener('submit', (e) => {
   const m = document.querySelector('input[name="pMark"]:checked');
   const now = Date.now();
   const fields = { ko, en, note: $('#pNote').value.trim(), mark: m && m.value ? m.value : null, noted: $('#pNoted').checked, updated: now };
-  if (psDeck === 'potter') Object.assign(fields, { ch: Math.max(1, parseInt($('#pCh').value, 10) || 1), src: $('#pSrcP').value });
+  if (psDeck === 'potter') Object.assign(fields, { ch: Math.max(1, parseInt($('#pCh').value, 10) || 1), src: $('#pSrcP').value, exs: splitLines($('#pExs').value), scene: $('#pScene').value.trim() });
   else Object.assign(fields, { src: $('#pSrcD').value, audioM: audioPath($('#pAudM').value), audioF: audioPath($('#pAudF').value) });
   if (psDeck === 'potter') { try { localStorage.setItem(LAST_CH_KEY, String(fields.ch)); } catch (err) { } }
   const old = psId && findPhr(psId);
@@ -1983,7 +2029,7 @@ $('#psheet').addEventListener('submit', (e) => {
   let p = old;
   if (old) Object.assign(old, fields);
   else {
-    p = Object.assign({ id: 'n' + newId(), deck: psDeck, audioM: '', audioF: '', created: now, ord: -now }, fields);
+    p = Object.assign({ id: 'n' + newId(), deck: psDeck, exs: [], scene: '', audioM: '', audioF: '', created: now, ord: -now }, fields);
     phr.unshift(p);
   }
   const ops = [{ t: 'set', ref: rPhr(p.id), data: phrDoc(p) }];
@@ -2012,7 +2058,7 @@ $('#pDelete').addEventListener('click', () => {
   renderAll();
   undoable('삭제했어요', [{ t: 'set', ref: rPhr(p.id), data: phrDoc(p) }].concat(p.nb ? [inc(p.nb, p.deck, 1)] : []));
 });
-['#pKo', '#pEn', '#pNote'].forEach((x) => $(x).addEventListener('input', (e) => autoGrow(e.target)));
+['#pKo', '#pEn', '#pNote', '#pExs', '#pScene'].forEach((x) => $(x).addEventListener('input', (e) => autoGrow(e.target)));
 document.querySelectorAll('[data-try]').forEach((b) => b.addEventListener('click', () => {
   const input = $('#' + b.dataset.try), path = audioPath(input.value);
   if (!path) { toast('먼저 파일 이름을 적어 주세요'); input.focus(); return; }
@@ -2074,7 +2120,7 @@ function repickToday(sec) {
 function tcardHTML(sec, x) {
   const shown = tShown.has(sec + ':' + x.id);
   const markName = x.mark === 'red' ? '빨간 점' : x.mark === 'blue' ? '파란 점' : '점 없음';
-  let ko, en, note, foot;
+  let ko, en, note, foot, scene = '';
   if (sec === 'words') {
     ko = '<p>' + esc(x.mean) + '</p>';
     en = '<span class="t-line t-expr">' + esc(x.expr) + '</span>' + x.exs.map((s) => '<span class="t-line t-ex">' + esc(s) + '</span>').join('');
@@ -2083,8 +2129,10 @@ function tcardHTML(sec, x) {
   } else {
     const pr = pairsOf(x);
     ko = (pr ? pr.map((q) => q[0]) : splitLines(x.ko)).map((t) => '<p>' + fmt(t) + '</p>').join('');
-    en = (pr ? pr.map((q) => q[1]) : splitLines(x.en)).map((t) => '<span class="t-line">' + fmt(t) + '</span>').join('');
+    en = (pr ? pr.map((q) => q[1]) : splitLines(x.en)).map((t) => '<span class="t-line">' + fmt(t) + '</span>').join('') +
+      (x.exs || []).map((s) => '<span class="t-line t-ex">' + fmt(s) + '</span>').join('');
     note = x.note ? fmt(x.note).replace(/\n/g, '<br>') : '';
+    scene = x.scene ? fmt(x.scene) : '';
     foot = (sec === 'potter' ? '<span class="psrc">Ch ' + esc(x.ch) + '</span>' : '') +
       '<span class="psrc" title="' + esc(SRC_NAME[x.src] || x.src) + '">' + esc(x.src) + '</span>' + audioHTML(x) +
       (ui.sel === 'all' ? '<span class="psrc">' + esc(nbLabel(nbById(x.nb))) + '</span>' : '');
@@ -2094,6 +2142,7 @@ function tcardHTML(sec, x) {
     '<div class="t-ko">' + ko + '</div>' +
     '<button type="button" class="t-en" data-a="treveal" lang="en" aria-expanded="' + shown + '"' + (shown ? '' : ' aria-label="가린 영어 보기"') + '>' + en + '</button>' +
     (note ? '<p class="t-note">' + note + '</p>' : '') +
+    (scene ? '<p class="t-scene" lang="en">' + scene + '</p>' : '') +
     (foot ? '<div class="t-foot">' + foot + '</div>' : '') + '</li>';
 }
 function renderToday() {
