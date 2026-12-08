@@ -570,11 +570,11 @@ body:not(.signed-in) .cover-btn{display:none}
       </div>
     </div>
     <nav class="tabs" aria-label="화면 전환">
-      <button class="tab" data-view="words" aria-current="page"><span class="tab-label">단어장</span></button>
+      <button class="tab" data-view="today" aria-current="page"><span class="tab-label">오늘4개</span></button>
+      <button class="tab" data-view="words"><span class="tab-label">단어장</span></button>
+      <button class="tab" data-view="review"><span class="tab-label">복습</span></button>
       <button class="tab" data-view="phrases"><span class="tab-label">표현</span></button>
       <button class="tab" data-view="potter"><span class="tab-label">해리포터</span></button>
-      <button class="tab" data-view="today"><span class="tab-label">오늘4개</span></button>
-      <button class="tab" data-view="review"><span class="tab-label">복습</span></button>
       <span class="tab-sep" aria-hidden="true"></span>
       <button class="tab" data-view="diary"><span class="tab-label">일기</span></button>
     </nav>
@@ -593,7 +593,7 @@ body:not(.signed-in) .cover-btn{display:none}
   </header>
 
   <main>
-    <section class="view view-words" id="view-words">
+    <section class="view view-words" id="view-words" hidden>
       <form class="quick" id="quick" autocomplete="off">
         <div class="q-grid">
           <label class="q-field q-expr"><span class="q-label">표현</span><input id="qExpr" lang="en" placeholder="유튜브에서 복사한 표현 붙여넣기" enterkeyhint="done"></label>
@@ -649,7 +649,7 @@ body:not(.signed-in) .cover-btn{display:none}
       <div class="empty" id="pe-potter" hidden></div>
     </section>
 
-    <section class="view view-today" id="view-today" hidden>
+    <section class="view view-today" id="view-today">
       <p class="t-hint">영어로 먼저 말해 보고, 회색 칸을 눌러 확인해요. 날마다 새로 뽑혀요.</p>
       <div id="todayList"></div>
     </section>
@@ -1107,7 +1107,7 @@ $('#nbList').addEventListener('click', (e) => {
 });
 function selectNb(id) {
   ui.sel = id; validSel(); savePrefs();
-  ui.limit = 80; peeks.clear(); ppeeks.clear();
+  ui.limit = 80; peeks.clear(); ppeeks.clear(); clearKept();
   subscribeScope();
   renderAll();
   if (ui.view === 'review') startDeck();
@@ -1230,7 +1230,7 @@ function renderWords() {
     return;
   }
   const base = scopedItems();
-  const arr = base.filter((it) => matches(it, ui.filter) && textMatch(it, ui.q));
+  const arr = base.filter((it) => (matches(it, ui.filter) || kept.has(it.id)) && textMatch(it, ui.q));
   arr.sort((a, b) => (ui.sort === 'new' ? b.created - a.created : a.created - b.created));
   $('#sortBtn').textContent = ui.sort === 'new' ? '최신순' : '오래된순';
   const shown = arr.slice(0, ui.limit);
@@ -1250,12 +1250,16 @@ function renderWords() {
     empty.hidden = false;
   } else { empty.hidden = true; empty.innerHTML = ''; }
   const bulk = $('#bulk');
-  if (ui.filter === 'unnoted' && arr.length) {
+  const left = arr.filter((it) => !it.noted).length;
+  if (ui.filter === 'unnoted' && left) {
     bulk.hidden = false;
-    $('#bulkText').textContent = '노트에 아직 안 옮긴 표현 ' + arr.length + '개예요. 다 옮겨 적었으면 한 번에 표시하세요.';
+    $('#bulkText').textContent = '노트에 아직 안 옮긴 표현 ' + left + '개예요. 다 옮겨 적었으면 한 번에 표시하세요.';
   } else bulk.hidden = true;
 }
 const findItem = (id) => state.items.find((it) => it.id === id);
+// Rows whose dot or 노트에 옮김 changed while a filter is on stay in the list until the list is picked again.
+const kept = new Set();
+function clearKept() { kept.clear(); pui.daily.keep.clear(); pui.potter.keep.clear(); }
 function togglePeek(li) {
   const id = li.dataset.id;
   if (peeks.has(id)) peeks.delete(id); else peeks.add(id);
@@ -1279,13 +1283,11 @@ $('#list').addEventListener('click', (e) => {
   if (!it) return;
   const a = btn.dataset.a;
   if (a === 'cycle') {
-    const prevMark = it.mark;
-    const next = it.mark === null ? 'red' : it.mark === 'red' ? 'blue' : null;
-    const inverse = setItemFields(it, { mark: next }, '.mark-cycle');
-    if (ui.filter !== 'all' && !matches(it, ui.filter) && prevMark) undoable('점을 바꿔서 이 목록에서 빠졌어요', inverse);
+    kept.add(it.id);
+    setItemFields(it, { mark: it.mark === null ? 'red' : it.mark === 'red' ? 'blue' : null }, '.mark-cycle');
   } else if (a === 'noted') {
-    const inverse = setItemFields(it, { noted: !it.noted }, '.act-noted');
-    if (ui.filter === 'unnoted' && it.noted) undoable('노트에 옮김으로 표시했어요', inverse);
+    kept.add(it.id);
+    setItemFields(it, { noted: !it.noted }, '.act-noted');
   } else if (a === 'edit') openSheet(it);
 });
 $('#list').addEventListener('keydown', (e) => {
@@ -1296,9 +1298,9 @@ $('#list').addEventListener('keydown', (e) => {
 $('#empty').addEventListener('click', (e) => { if (e.target.closest('[data-a="search-all"]')) selectNb('all'); });
 $('#filters').addEventListener('click', (e) => {
   const b = e.target.closest('[data-filter]'); if (!b) return;
-  ui.filter = b.dataset.filter; ui.limit = 80; renderWords();
+  ui.filter = b.dataset.filter; ui.limit = 80; kept.clear(); renderWords();
 });
-$('#search').addEventListener('input', (e) => { ui.q = e.target.value.trim(); ui.limit = 80; renderWords(); });
+$('#search').addEventListener('input', (e) => { ui.q = e.target.value.trim(); ui.limit = 80; kept.clear(); renderWords(); });
 $('#sortBtn').addEventListener('click', () => { ui.sort = ui.sort === 'new' ? 'old' : 'new'; renderWords(); });
 $('#more').addEventListener('click', () => { ui.limit += 80; renderWords(); });
 $('#bulkNoted').addEventListener('click', () => {
@@ -1438,6 +1440,7 @@ $('#sheet').addEventListener('submit', (e) => {
     if (b) b.words = (b.words || 0) + 1;
   }
   write(ops);
+  kept.add(it.id);
   closeSheet(); renderAll();
   toast(newNb !== oldNb ? '"' + nbLabel(nbById(newNb)) + '" 공책으로 옮겼어요' : '저장했어요');
 });
@@ -1790,7 +1793,7 @@ const PF = {
   daily: [['all', '전체', ''], ['빨모쌤', '빨모쌤', 'src'], ['Daily', 'Daily', 'src'], ['red', '빨간 점', 'red'], ['blue', '파란 점', 'blue'], ['unnoted', '노트에 안 옮김', 'unnoted']],
   potter: [['all', '전체', ''], ['WP', 'WP', 'src'], ['Li', 'Li', 'src'], ['BK', 'BK', 'src'], ['red', '빨간 점', 'red'], ['blue', '파란 점', 'blue'], ['unnoted', '노트에 안 옮김', 'unnoted']],
 };
-const pui = { daily: { f: 'all', q: '' }, potter: { f: 'all', ch: 'all', q: '' } };
+const pui = { daily: { f: 'all', q: '', keep: new Set() }, potter: { f: 'all', ch: 'all', q: '', keep: new Set() } };
 const ppeeks = new Set();
 const findPhr = (id) => phr.find((p) => p.id === id);
 function setPhrFields(p, fields, focus) {
@@ -1912,7 +1915,7 @@ function renderPhrases(deck) {
     empty.hidden = false;
     return;
   }
-  let arr = base.filter((p) => pmatch(p, s.f) && ptext(p, s.q));
+  let arr = base.filter((p) => (pmatch(p, s.f) || s.keep.has(p.id)) && ptext(p, s.q));
   if (deck === 'daily') {
     arr.sort((a, b) => b.created - a.created);
     wrap.innerHTML = arr.length
@@ -1951,9 +1954,9 @@ function onPhraseClick(deck) {
     const li = t.closest('.pitem');
     if (ui.hideEn && li && t.closest('.mask')) { const id = li.dataset.id; if (ppeeks.has(id)) ppeeks.delete(id); else ppeeks.add(id); li.classList.toggle('peek', ppeeks.has(id)); return; }
     const chip = t.closest('[data-pf]');
-    if (chip) { pui[deck].f = chip.dataset.pf; renderPhrases(deck); return; }
+    if (chip) { pui[deck].f = chip.dataset.pf; pui[deck].keep.clear(); renderPhrases(deck); return; }
     const chc = t.closest('[data-pch]');
-    if (chc) { pui[deck].ch = chc.dataset.pch; renderPhrases(deck); return; }
+    if (chc) { pui[deck].ch = chc.dataset.pch; pui[deck].keep.clear(); renderPhrases(deck); return; }
     if (t.closest('.padd')) { openPSheet(null, deck); return; }
     const b = t.closest('[data-a]');
     if (!b) return;
@@ -1962,18 +1965,17 @@ function onPhraseClick(deck) {
     if (!p) return;
     const a = b.dataset.a;
     if (a === 'pcycle') {
-      const prevMark = p.mark;
-      const inverse = setPhrFields(p, { mark: p.mark === null ? 'red' : p.mark === 'red' ? 'blue' : null }, { kind: 'pitem', id: p.id, sel: '.mark-cycle' });
-      if (pui[deck].f !== 'all' && !pmatch(p, pui[deck].f) && prevMark) undoable('점을 바꿔서 이 목록에서 빠졌어요', inverse);
+      pui[deck].keep.add(p.id);
+      setPhrFields(p, { mark: p.mark === null ? 'red' : p.mark === 'red' ? 'blue' : null }, { kind: 'pitem', id: p.id, sel: '.mark-cycle' });
     } else if (a === 'pnoted') {
-      const inverse = setPhrFields(p, { noted: !p.noted }, { kind: 'pitem', id: p.id, sel: '.act-noted' });
-      if (pui[deck].f === 'unnoted' && p.noted) undoable('노트에 옮김으로 표시했어요', inverse);
+      pui[deck].keep.add(p.id);
+      setPhrFields(p, { noted: !p.noted }, { kind: 'pitem', id: p.id, sel: '.act-noted' });
     } else if (a === 'pedit') openPSheet(p, deck);
   };
 }
 ['daily', 'potter'].forEach((deck) => {
   $(deck === 'daily' ? '#view-phrases' : '#view-potter').addEventListener('click', onPhraseClick(deck));
-  $('#ps-' + deck).addEventListener('input', (e) => { pui[deck].q = e.target.value.trim(); renderPhrases(deck); });
+  $('#ps-' + deck).addEventListener('input', (e) => { pui[deck].q = e.target.value.trim(); pui[deck].keep.clear(); renderPhrases(deck); });
 });
 
 const LAST_CH_KEY = 'englishNote.lastChapter.v1';
@@ -2042,6 +2044,7 @@ $('#psheet').addEventListener('submit', (e) => {
     pui[deck].f = 'all'; pui[deck].q = ''; $('#ps-' + deck).value = '';
   }
   if (!old && deck === 'potter' && pui.potter.ch !== 'all' && String(pui.potter.ch) !== String(p.ch)) pui.potter.ch = 'all';
+  if (old) pui[deck].keep.add(p.id);
   closePSheet(); renderAll();
   const label = '"' + nbLabel(nbById(newNb)) + '" 공책';
   toast(old ? (oldNb !== newNb ? label + '으로 옮겼어요' : '저장했어요') : (ui.sel === 'all' || newNb !== ui.sel ? label + '에 추가했어요' : '추가했어요'));
@@ -2192,8 +2195,11 @@ $('#view-today').addEventListener('click', (e) => {
   }
 });
 
+// A newly opened site starts on 오늘4개, whatever tab the address names. A reload stays on the tab it was on.
+const OPENED_KEY = 'englishNote.opened.v1';
 function setView(v) {
-  if (!['words', 'phrases', 'potter', 'today', 'review', 'diary'].includes(v)) v = 'words';
+  if (!['words', 'phrases', 'potter', 'today', 'review', 'diary'].includes(v)) v = 'today';
+  clearKept();
   ui.view = v;
   document.body.dataset.view = v;
   document.querySelectorAll('.tab').forEach((t) => { if (t.dataset.view === v) t.setAttribute('aria-current', 'page'); else t.removeAttribute('aria-current'); });
@@ -2339,7 +2345,9 @@ function startSession(user) {
     updateSync();
     scheduleRender();
   }, onListenError);
-  setView(location.hash.slice(1) || 'words');
+  let fresh = true;
+  try { fresh = !sessionStorage.getItem(OPENED_KEY); sessionStorage.setItem(OPENED_KEY, '1'); } catch (e) { }
+  setView(fresh ? 'today' : location.hash.slice(1));
 }
 function endSession() {
   if (unsubNb) { unsubNb(); unsubNb = null; }
