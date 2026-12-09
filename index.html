@@ -1450,7 +1450,8 @@ $('#sDelete').addEventListener('click', () => { const id = sheetId; closeSheet()
 ['#sEx', '#sMemo'].forEach((s) => $(s).addEventListener('input', (e) => autoGrow(e.target)));
 
 let deck = [], pos = 0, showEx = false, turn = '';
-function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+const rnd = (n) => crypto.getRandomValues(new Uint32Array(1))[0] % n;
+function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = rnd(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 function startDeck() {
   let arr = scopedItems().filter((it) => matches(it, ui.deck));
   if (ui.order === 'shuffle') arr = shuffle(arr); else arr.sort((a, b) => a.created - b.created);
@@ -2074,51 +2075,49 @@ document.querySelectorAll('[data-try]').forEach((b) => b.addEventListener('click
   delete b.dataset.audio; b.setAttribute('aria-pressed', 'false');
 }));
 
-const TODAY_KEY = 'englishNote.today.v1';
+// 오늘4개 picks at random each time the page loads or the tab is entered from another tab.
+// 다시 뽑기 picks at random too, from the cards not on screen first.
+// A red-dot card is twice as likely to be drawn as a card with no dot, a blue-dot card 1.5 times as likely.
 const TODAY_SECS = [['words', '단어장'], ['daily', '표현'], ['potter', '해리포터']];
 const tShown = new Set();
-const dayKey = () => ymd(Date.now());
-let today = { uid: null, day: '', n: {}, ids: {} };
-function loadToday() {
-  try { const t = JSON.parse(localStorage.getItem(TODAY_KEY) || 'null'); if (t && t.uid === uid && t.day === dayKey() && t.ids && t.n) return t; } catch (e) { }
-  return { uid, day: dayKey(), n: {}, ids: {} };
-}
-function saveToday() { try { localStorage.setItem(TODAY_KEY, JSON.stringify(today)); } catch (e) { } }
-function hash32(s) {
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
-  h ^= h >>> 16; h = Math.imul(h, 0x85ebca6b); h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35); h ^= h >>> 16;
-  return h >>> 0;
+let today = { uid: null, ids: {} }, tFresh = new Set();
+try { ['englishNote.today.v1', 'englishNote.todayRecent.v1'].forEach((k) => localStorage.removeItem(k)); } catch (e) { }
+function freshToday() {
+  today = { uid, ids: {} };
+  tFresh = new Set(TODAY_SECS.map((s) => s[0]));
+  tShown.clear();
 }
 const todayReady = (sec) => (sec === 'words' ? itemsReady : phrReady);
 const todayPool = (sec) => (sec === 'words' ? scopedItems().filter((it) => (it.mean || '').trim()) : phr.filter((p) => p.deck === sec));
 const todayFind = (sec, id) => (sec === 'words' ? findItem(id) : findPhr(id));
-function pickFor(sec, keep, avoid) {
-  const pool = todayPool(sec), want = Math.min(4, pool.length);
-  const seed = today.day + '|' + sec + '|' + (today.n[sec] || 0) + '|';
-  const order = (a, b) => hash32(seed + a.id) - hash32(seed + b.id);
-  let rest = pool.filter((x) => !keep.includes(x.id) && !avoid.includes(x.id)).sort(order);
-  if (keep.length + rest.length < want) rest = rest.concat(pool.filter((x) => avoid.includes(x.id) && !keep.includes(x.id)).sort(order));
-  return keep.concat(rest.slice(0, Math.max(0, want - keep.length)).map((x) => x.id));
+const TODAY_WEIGHT = { red: 2, blue: 1.5 };
+// Each card gets a random wait, shorter the heavier it is; taking the shortest waits first
+// is the same as drawing one card at a time with chances in proportion to weight.
+function byWeight(xs) {
+  const wait = (x) => -Math.log(1 - crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296) / (TODAY_WEIGHT[x.mark] || 1);
+  return xs.map((x) => [x.id, wait(x)]).sort((a, b) => a[1] - b[1]).map((p) => p[0]);
+}
+function pickFor(sec, keep, avoid = []) {
+  const pool = todayPool(sec), need = Math.min(4, pool.length) - keep.length;
+  if (need <= 0) return keep;
+  const rest = pool.filter((x) => !keep.includes(x.id));
+  const pick = byWeight(rest.filter((x) => !avoid.includes(x.id))).concat(byWeight(rest.filter((x) => avoid.includes(x.id))));
+  return keep.concat(pick.slice(0, need));
 }
 function ensureToday() {
-  if (today.uid !== uid || today.day !== dayKey()) { today = loadToday(); tShown.clear(); }
-  let dirty = false;
+  if (today.uid !== uid) freshToday();
   TODAY_SECS.forEach(([sec]) => {
     if (!todayReady(sec)) return;
-    const pool = todayPool(sec), now = today.ids[sec] || [];
-    const keep = now.filter((id) => pool.some((x) => x.id === id));
-    const next = keep.length < Math.min(4, pool.length) ? pickFor(sec, keep, []) : keep;
-    if (next.join() !== now.join()) { today.ids[sec] = next; dirty = true; }
+    if (tFresh.delete(sec)) { today.ids[sec] = pickFor(sec, []); return; }
+    const pool = todayPool(sec);
+    const keep = (today.ids[sec] || []).filter((id) => pool.some((x) => x.id === id));
+    today.ids[sec] = pickFor(sec, keep);
   });
-  if (dirty) saveToday();
 }
 function repickToday(sec) {
   const old = today.ids[sec] || [];
-  today.n[sec] = (today.n[sec] || 0) + 1;
-  today.ids[sec] = pickFor(sec, [], old);
   old.forEach((id) => tShown.delete(sec + ':' + id));
-  saveToday();
+  today.ids[sec] = pickFor(sec, [], old);
 }
 function tcardHTML(sec, x) {
   const shown = tShown.has(sec + ':' + x.id);
@@ -2200,6 +2199,7 @@ const OPENED_KEY = 'englishNote.opened.v1';
 function setView(v) {
   if (!['words', 'phrases', 'potter', 'today', 'review', 'diary'].includes(v)) v = 'today';
   clearKept();
+  if (v === 'today' && ui.view !== 'today') freshToday();
   ui.view = v;
   document.body.dataset.view = v;
   document.querySelectorAll('.tab').forEach((t) => { if (t.dataset.view === v) t.setAttribute('aria-current', 'page'); else t.removeAttribute('aria-current'); });
@@ -2354,7 +2354,7 @@ function endSession() {
   scopeUnsubs.forEach((u) => u()); scopeUnsubs = []; scopeKey = null;
   uid = null; userEmail = ''; creatingFirst = false; phrMigrating = false;
   state = { notebooks: [], items: [], diary: [] };
-  phr = []; phrReady = false; ppeeks.clear(); tShown.clear();
+  phr = []; phrReady = false; ppeeks.clear(); tShown.clear(); today.uid = null;
   document.body.classList.remove('signed-in', 'hide-en');
   ui.hideEn = false;
   $('#app').hidden = true; closeSheet(); closePSheet();
