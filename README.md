@@ -11,3 +11,10 @@ My English study site (GitHub Pages + Firebase).
 
 1. Put the file in `audio/` (e.g. `audio/p052_m.mp3`), then commit and push.
 2. In the site, open the phrase → 고치기 → 음성 파일, type the file name (`p052_m.mp3`) for 남 or 여, and save.
+
+## Commit messages
+
+- Write the whole message in English.
+- Subject: one short line.
+- Body: optional, a few lines at most, key points only.
+- Do not add a `Co-Authored-By: Claude` trailer or any other Claude attribution.
